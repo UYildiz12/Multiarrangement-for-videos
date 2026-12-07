@@ -5,6 +5,8 @@
 
 Multiarrangement is an open-source toolkit for collecting human similarity judgments by arranging video, image, or audio stimuli on a 2D canvas. The package supports fixed-batch set-cover experiments and adaptive Lift-the-Weakest (LTW) experiments, then fuses trial-level layouts into representational dissimilarity matrices (RDMs) for downstream analysis.
 
+The same workflow runs in the browser at https://multiarrangement.com, where experimenters upload or link stimuli, send participants invite links and replay trials without programming (`web/` and `server/`).
+
 Distances are computed between stimulus token centers. In the hosted web implementation, submitted center coordinates are interpreted relative to the arena center and scaled by the arena radius before RDM estimation, so equivalent layouts have the same geometry across screen sizes while exact raw coordinates remain available for trial reconstruction.
 
 ## Repository layout
@@ -23,9 +25,9 @@ The nondominated frontier is shared by the desktop package and server. See
 [`CERTIFIED_SCHEDULING.md`](CERTIFIED_SCHEDULING.md) for the guarantees and
 objective order.
 
-The current certified audit improves 66 of the 745 historical cache parameter
-pairs in at least one mode (30 compact, 66 balanced), without deleting any
-valid prior candidate.
+The current portfolio stores 1,150 verified schedules for all 756 settings with
+3 <= k <= 10 and k <= v <= 100, and 485 compact schedules are certified as short
+as possible.
 
 ## Quick demo
 
@@ -63,6 +65,7 @@ Requirements:
 - opencv-python 4.5+
 - matplotlib 3.4+
 - openpyxl 3.0+
+- SciPy 1.9+
 
 ## Python API quickstart
 
@@ -96,11 +99,20 @@ results.vis()
 results.savefig(f"{output_dir}/rdm_setcover.png", title="Set-cover RDM")
 ```
 
+By default `create_batches` returns the compact schedule (fewest trials). For the
+balanced schedule with up to 25% more trials, as selected by the hosted setup
+page, allow the extra trials explicitly:
+
+```python
+batches = ma.create_batches(80, 8, max_extra_fraction=0.25)
+```
+
 Fixed-batch schedules are ordered for balanced early prefixes by default.
 Group studies can additionally request deterministic isomorphic schedules that
 spread repeated-pair bias across participants:
 
 ```python
+participant_number = 0  # 0, 1, 2, ... for successive participants
 batches = ma.create_batches(
     58,
     8,

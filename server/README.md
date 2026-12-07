@@ -165,7 +165,7 @@ With R2 on, raise `MAX_STORAGE_BYTES_TOTAL` to about 9 GB (`9663676416`) and, if
 
 - `GET /health` reports that the API process is up and is unchanged.
 - `GET /health/db` runs `SELECT 1` through the API's database connection and returns HTTP 503 with `{"status":"error","database":"unavailable"}` on failure.
-- `.github/workflows/keepalive.yml` calls `/health/db` with `curl -fsS` every two days (and on manual dispatch). This keeps the Supabase free-tier project from being paused for inactivity. A failed run makes GitHub e-mail the repository owner, which doubles as a basic uptime alert.
+- `.github/workflows/keepalive.yml` runs every six hours (and on manual dispatch). It calls `/health/db` with `curl -fsS` and then reads an application table by requesting `/api/v1/public/chain-invites/keepalive/status`, which must return 404. Supabase's documentation suggests a few database requests a day to keep a free-tier project active; a single `SELECT 1` every two days did not prevent a pause in late October 2026. A failed run makes GitHub e-mail the repository owner, which doubles as a basic uptime alert.
 - GitHub disables scheduled workflows in public repositories after 60 days without repository activity; re-enable the workflow on the Actions tab if that happens. If the Supabase project has already been paused, restore it from the Supabase dashboard; the keep-alive cannot wake it.
 
 ## Backups

@@ -23,13 +23,7 @@ npm ci
 
 ## Environment variables
 
-Copy `.env.example` to `.env.local` when running against a local or hosted backend:
-
-```bash
-cp .env.example .env.local
-```
-
-Required for local development:
+Create `web/.env.local` when running against a local or hosted backend. Required for local development:
 
 ```bash
 NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000
