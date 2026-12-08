@@ -100,6 +100,10 @@ class AdaptiveMultiarrangementExperiment:
             # If no videos, allow audio files based on extension check
             supported = {'.mp3', '.wav', '.ogg', '.flac', '.aac', '.m4a'}
             self.video_files = [f for f in os.listdir(self.input_directory) if Path(f).suffix.lower() in supported]
+        if not self.video_files:
+            # If no videos or audio, allow image files (same extensions as set-cover)
+            supported = {'.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif', '.webp'}
+            self.video_files = [f for f in os.listdir(self.input_directory) if Path(f).suffix.lower() in supported]
 
         if not self.video_files:
             raise ValueError(f"No supported media files found in {self.input_directory}")
