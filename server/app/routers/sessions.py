@@ -648,7 +648,9 @@ def create_session(study_id: UUID, participant_id: str) -> SessionStartResponse:
     if study["paradigm"] == Paradigm.PAIRWISE and n_stimuli >= 2:
         pairs = list(itertools.combinations(range(n_stimuli), 2))
         if study["config"].get("randomize_pairs", True):
-            random.shuffle(pairs)
+            # Own generator: schedule builds reseed the global random module with 42, and they
+            # now run in worker threads, so the global state is neither random nor private here.
+            random.Random().shuffle(pairs)
 
     started_at_iso = utcnow_iso()
     session = {
