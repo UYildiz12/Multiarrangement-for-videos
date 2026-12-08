@@ -157,6 +157,9 @@ const defaultConfig: ExperimentConfig = {
     randomizePairs: true,
 };
 
+const SETCOVER_MAX_STIMULI = 100;
+const SETCOVER_LIMIT_MESSAGE = `Set-cover studies can have at most ${SETCOVER_MAX_STIMULI} stimuli. Use Adaptive (Lift-the-Weakest) for larger sets.`;
+
 export default function SetupPage() {
     const router = useRouter();
     const { adminKey, setAdminKey, isLocalBypass, authReady } = useKey();
@@ -388,6 +391,8 @@ export default function SetupPage() {
         ? classicVideos.filter((v) => v.selected).length
         : config.videos.length;
     const minItemsRequired = config.paradigm === "pairwise" ? 2 : 3;
+    // Stored set-cover schedules cover up to 100 stimuli; the server refuses larger set-cover studies.
+    const setcoverTooLarge = config.paradigm === "setcover" && selectedCount > SETCOVER_MAX_STIMULI;
     const keyHeaders: Record<string, string> = adminKey.trim()
         ? { "x-experimenter-key": adminKey.trim() }
         : {};
@@ -411,6 +416,10 @@ export default function SetupPage() {
     const handleStart = async () => {
         if (selectedCount < minItemsRequired) {
             alert(`Please select at least ${minItemsRequired} items for the experiment.`);
+            return;
+        }
+        if (setcoverTooLarge) {
+            alert(SETCOVER_LIMIT_MESSAGE);
             return;
         }
 
@@ -566,6 +575,10 @@ export default function SetupPage() {
     const handlePublish = async () => {
         if (selectedCount < minItemsRequired) {
             setPublishError(`Please select at least ${minItemsRequired} items.`);
+            return;
+        }
+        if (setcoverTooLarge) {
+            setPublishError(SETCOVER_LIMIT_MESSAGE);
             return;
         }
         if (videoSource === "upload" && uploadMode === "local") {

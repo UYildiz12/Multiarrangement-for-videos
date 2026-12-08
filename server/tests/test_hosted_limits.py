@@ -182,3 +182,22 @@ def test_stimulus_storage_paths_must_stay_in_the_study_folder(client, sample_stu
 
     resp = client.post(url, json={"stimuli": [_stimulus(0, media_storage_path=f"{prefix}media/clip.mp4")]})
     assert resp.status_code == 200
+
+
+def _register(client, paradigm, n):
+    study = client.post("/api/v1/studies", json={
+        "name": f"{paradigm} {n}", "paradigm": paradigm, "language": "en",
+        "config": {"batch_size": 8} if paradigm == "setcover" else {},
+    }).json()
+    stimuli = [{"ordinal": i, "filename": f"clip{i}", "media_type": "video",
+                "media_url": f"/videos/clip{i}.mp4"} for i in range(n)]
+    return client.post(f"/api/v1/studies/{study['id']}/stimuli", json={"stimuli": stimuli})
+
+
+def test_set_cover_studies_stop_at_the_stored_schedule_range(client):
+    """Audit finding 20: a set-cover study above 100 stimuli took minutes to start."""
+    assert _register(client, "setcover", 100).status_code == 200
+    resp = _register(client, "setcover", 101)
+    assert resp.status_code == 409
+    assert "at most 100 stimuli" in resp.json()["detail"]
+    assert _register(client, "adaptive", 150).status_code == 200
