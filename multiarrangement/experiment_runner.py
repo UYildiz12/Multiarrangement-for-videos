@@ -101,15 +101,17 @@ def show_instructions_pygame(mode: str = "video", language: str = "en"):
                             sys.exit()
                 ret, frame = cap.read()
                 if not ret:
+                    # Loop the clip; if it still gives no frame (unreadable file), draw the text alone
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    continue
+                    ret, frame = cap.read()
                 screen.fill((0, 0, 0))
-                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                frame = cv2.resize(frame, (600, 600))
-                frame_surface = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
-                x = (screen.get_width() - 600) // 2
-                y = 80
-                screen.blit(frame_surface, (x, y))
+                if ret:
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    frame = cv2.resize(frame, (600, 600))
+                    frame_surface = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
+                    x = (screen.get_width() - 600) // 2
+                    y = 80
+                    screen.blit(frame_surface, (x, y))
                 # Display instruction text
                 lines = textwrap.wrap(instruction, width=50)
                 total_height = len(lines) * font.get_height()

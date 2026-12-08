@@ -53,3 +53,35 @@ def test_runner_reads_batch_files_from_the_generator_and_the_old_layout(tmp_path
                                         str(tmp_path / "out"), fullscreen=False, instructions=None)
 
     assert seen["batches"] == batches
+
+
+def test_video_instruction_screens_still_draw_when_a_clip_cannot_be_read(tmp_path, monkeypatch, headless):
+    import multiarrangement.utils.file_utils as file_utils
+    from multiarrangement.experiment_runner import show_instructions_pygame
+
+    unreadable = tmp_path / "broken.mp4"
+    unreadable.write_text("not a video", encoding="utf-8")
+    monkeypatch.setattr(file_utils, "resolve_packaged_file", lambda subdir, name: unreadable)
+
+    state = {"flips_since_space": 0, "polls_since_flip": 0, "screens": 0}
+
+    def flip():
+        state["flips_since_space"] += 1
+        state["polls_since_flip"] = 0
+
+    def poll(*args, **kwargs):
+        state["polls_since_flip"] += 1
+        if state["polls_since_flip"] > 500:
+            raise AssertionError(f"instruction screen {state['screens'] + 1} never drew")
+        # press SPACE once the current screen has been drawn (one flip may be the previous screen's last frame)
+        if state["flips_since_space"] >= 2:
+            state["flips_since_space"] = 0
+            state["screens"] += 1
+            return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)]
+        return []
+
+    monkeypatch.setattr(pygame.display, "flip", flip)
+    monkeypatch.setattr(pygame.event, "get", poll)
+    show_instructions_pygame(mode="video", language="en")
+
+    assert state["screens"] == 9
