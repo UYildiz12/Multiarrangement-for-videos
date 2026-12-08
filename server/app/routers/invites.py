@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from app.limits import max_stimuli_per_study
 from app.routers.experimenter import get_required_owner
 from app.routers.sessions import create_session, get_session_start_payload, session_start_lock
-from app.routers.studies import get_study, list_stimuli_for_study
+from app.routers.studies import SETCOVER_MAX_STIMULI, get_study, list_stimuli_for_study
 from app.schemas import (
     InviteCreate,
     InviteResponse,
@@ -192,6 +192,12 @@ def _start_demo_session(req: DemoStartRequest) -> SessionStartResponse:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Demo supports at most {max_stimuli} stimuli",
+        )
+    if req.paradigm == "setcover" and req.n_stimuli > SETCOVER_MAX_STIMULI:
+        # Every demo is a new study, so a large set-cover demo would build a new schedule each time.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Set-cover demos support at most {SETCOVER_MAX_STIMULI} stimuli",
         )
     study_id = _create_demo_study(req.paradigm, req.n_stimuli)
     participant_id = f"demo_user_{uuid4().hex[:8]}"

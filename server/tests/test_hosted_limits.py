@@ -201,3 +201,9 @@ def test_set_cover_studies_stop_at_the_stored_schedule_range(client):
     assert resp.status_code == 409
     assert "at most 100 stimuli" in resp.json()["detail"]
     assert _register(client, "adaptive", 150).status_code == 200
+
+
+def test_public_set_cover_demo_stays_in_the_stored_schedule_range(client):
+    resp = client.post("/api/v1/public/demo/start", json={"paradigm": "setcover", "n_stimuli": 150})
+    assert resp.status_code == 400
+    assert "at most 100" in resp.json()["detail"]
