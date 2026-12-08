@@ -1290,19 +1290,8 @@ class BatchGenerator:
             # Try only optimize_cover_pure.py
             batches = self.optimize_batches_hybrid(prefer_optimal=True, refine_schedule=refine_schedule, **kwargs)
         elif algorithm == 'greedy':
-            # Try runtime C compilation or fallback to Python
-            project_root = Path(__file__).parent.parent.parent
-            batches = None
-            try:
-                batches = self._try_greedy_c_runtime(project_root, **kwargs)
-                if batches:
-                    print(f"Used runtime C compilation: {len(batches)} batches")
-            except Exception as e:
-                print(f"Warning: Runtime C failed: {e}")
-
-            if not batches:
-                print("Falling back to Python greedy")
-                batches = self._try_new_greedy_python(**kwargs)
+            # The package has no compiled greedy; use the Python greedy directly
+            batches = self._try_new_greedy_python(**kwargs)
         elif algorithm == 'python':
             batches = self._try_new_greedy_python(**kwargs)
         elif algorithm == 'brute_force':

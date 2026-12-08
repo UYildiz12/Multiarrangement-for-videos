@@ -252,3 +252,14 @@ class TestExactDesignFastPath:
                 counts[(a, b)] = counts.get((a, b), 0) + 1
         assert len(counts) == 50 * 49 // 2
         assert set(counts.values()) == {1, 2}
+
+
+def test_greedy_algorithm_runs_directly_without_a_fallback(capsys):
+    import multiarrangement as ma
+
+    batches = ma.create_batches(12, 4, algorithm="greedy")
+    output = capsys.readouterr().out
+
+    validate_batch_configuration(batches, 12)
+    assert {pair for batch in batches for pair in combinations(sorted(batch), 2)} == set(combinations(range(12), 2))
+    assert "Warning" not in output and "Falling back" not in output
