@@ -4,9 +4,11 @@ Session and trial management endpoints backed by durable storage.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import random
 import threading
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
@@ -492,6 +494,20 @@ _SCHEDULE_LOCKS_GUARD = threading.Lock()
 def _schedule_lock(key: tuple) -> threading.Lock:
     with _SCHEDULE_LOCKS_GUARD:
         return _SCHEDULE_LOCKS.setdefault(key, threading.Lock())
+
+
+# Routes that start a session from an invite or chain token check whether the token was used and
+# then create the session in a worker thread. One asyncio lock per token keeps two quick requests
+# for the same token from both creating a session, while other tokens proceed in parallel.
+_START_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def session_start_lock(key: str) -> asyncio.Lock:
+    lock = _START_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _START_LOCKS[key] = lock
+    return lock
 
 
 def _get_or_create_schedule(

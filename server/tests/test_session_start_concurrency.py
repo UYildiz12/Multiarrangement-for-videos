@@ -78,3 +78,40 @@ def test_participants_starting_together_share_one_schedule_build(monkeypatch, cl
 
     assert len(results) == 6
     assert len(calls) == 1, f"{len(calls)} builds ran for one study"
+
+
+@pytest.mark.asyncio
+async def test_invite_starts_build_off_the_event_loop_and_share_one_session(monkeypatch):
+    """Participants arrive through invite links, so the invite route must not block the API either."""
+    real_generate = sessions_router.generate_batches
+
+    def slow_generate(*args, **kwargs):
+        time.sleep(1.0)
+        return real_generate(*args, **kwargs)
+
+    monkeypatch.setattr(sessions_router, "generate_batches", slow_generate)
+    monkeypatch.setattr(sessions_router, "_SCHEDULE_CACHE", {})
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        study = (await client.post("/api/v1/studies", json={
+            "name": "Invite start", "paradigm": "setcover", "language": "en", "config": {"batch_size": 4},
+        })).json()
+        stimuli = [{"ordinal": i, "filename": f"clip{i}", "media_type": "video",
+                    "media_url": f"/videos/clip{i}.mp4"} for i in range(8)]
+        assert (await client.post(f"/api/v1/studies/{study['id']}/stimuli", json={"stimuli": stimuli})).status_code == 200
+        invite = await client.post(f"/api/v1/admin/studies/{study['id']}/invites", json={"count": 1})
+        token = invite.json()[0]["token"]
+
+        t0 = time.perf_counter()
+        first = asyncio.create_task(client.post(f"/api/v1/public/invites/{token}/start"))
+        second = asyncio.create_task(client.post(f"/api/v1/public/invites/{token}/start"))
+        await asyncio.sleep(0.2)
+        health = await client.get("/health")
+        answered_after = time.perf_counter() - t0
+        a, b = await first, await second
+
+    assert health.status_code == 200
+    assert answered_after < 0.8, f"/health answered {answered_after:.2f} s after the invite start began"
+    assert a.status_code == 201 and b.status_code == 201, (a.text, b.text)
+    assert a.json()["session_id"] == b.json()["session_id"]

@@ -9,12 +9,13 @@ from typing import List
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from app.limits import max_stimuli_per_study
 from app.routers.experimenter import get_required_owner
-from app.routers.sessions import create_session, get_session_start_payload
+from app.routers.sessions import create_session, get_session_start_payload, session_start_lock
 from app.routers.studies import get_study, list_stimuli_for_study
 from app.schemas import (
     InviteCreate,
@@ -87,12 +88,7 @@ async def create_invites(
     return responses
 
 
-@router.post(
-    "/public/invites/{token}/start",
-    response_model=SessionStartResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def start_from_invite(token: str) -> SessionStartResponse:
+def _start_from_invite(token: str) -> SessionStartResponse:
     invite = get_invite(token)
     if not invite:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found")
@@ -119,6 +115,17 @@ async def start_from_invite(token: str) -> SessionStartResponse:
             .values(used_session_id=str(response.session_id))
         )
     return response
+
+
+@router.post(
+    "/public/invites/{token}/start",
+    response_model=SessionStartResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def start_from_invite(token: str) -> SessionStartResponse:
+    # Building a schedule can take seconds, so the start runs in a worker thread (audit finding 20).
+    async with session_start_lock(f"invite:{token}"):
+        return await run_in_threadpool(_start_from_invite, token)
 
 
 class DemoStartRequest(BaseModel):
@@ -175,12 +182,7 @@ def _create_demo_study(paradigm: str, n_stimuli: int) -> UUID:
     return study_id
 
 
-@router.post(
-    "/public/demo/start",
-    response_model=SessionStartResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def start_demo_session(req: DemoStartRequest) -> SessionStartResponse:
+def _start_demo_session(req: DemoStartRequest) -> SessionStartResponse:
     if req.paradigm not in {"adaptive", "setcover"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported demo paradigm")
     if req.n_stimuli < 2:
@@ -194,6 +196,15 @@ async def start_demo_session(req: DemoStartRequest) -> SessionStartResponse:
     study_id = _create_demo_study(req.paradigm, req.n_stimuli)
     participant_id = f"demo_user_{uuid4().hex[:8]}"
     return create_session(study_id, participant_id)
+
+
+@router.post(
+    "/public/demo/start",
+    response_model=SessionStartResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def start_demo_session(req: DemoStartRequest) -> SessionStartResponse:
+    return await run_in_threadpool(_start_demo_session, req)
 
 
 def get_invites_db():
