@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import DragArena, { type TraceSample } from "../components/DragArena";
+import DragArena, { arenaContainerSize, type TraceSample } from "../components/DragArena";
 import PairwiseArena from "../components/PairwiseArena";
 import RdmHeatmap from "../components/RdmHeatmap";
 import MediaModal from "../components/MediaModal";
@@ -203,6 +203,7 @@ function ExperimentContent() {
     const [results, setResults] = useState<ResultsResponse | null>(null);
     const [loadingResults, setLoadingResults] = useState(false);
     const [arenaSize, setArenaSize] = useState(600);
+    const [viewportWidth, setViewportWidth] = useState(1280);
 
     // Chain state
     const submittingTrialRef = useRef(false);
@@ -528,6 +529,7 @@ function ExperimentContent() {
     useEffect(() => {
         const updateArenaSize = () => {
             setArenaSize(getExperimentArenaSize(window.innerWidth, window.innerHeight, subsetIndices.length || stimuli.length));
+            setViewportWidth(window.innerWidth);
         };
         updateArenaSize();
         window.addEventListener("resize", updateArenaSize);
@@ -1030,6 +1032,12 @@ function ExperimentContent() {
         );
     }
 
+    // Keep the instructions in the margin beside the arena so they cover no start seat. On phones
+    // there is no margin, and the box overlays the arena until it is hidden.
+    const arenaSide = arenaContainerSize(subsetIndices.length || stimuli.length, arenaSize);
+    const sideMargin = (viewportWidth - arenaSide) / 2;
+    const instructionsWidth = sideMargin >= 180 ? Math.min(360, Math.floor(sideMargin - 60)) : 360;
+
     return (
         <div
             style={{
@@ -1054,7 +1062,7 @@ function ExperimentContent() {
                         position: "fixed",
                         top: 20,
                         left: 20,
-                        maxWidth: 360,
+                        maxWidth: instructionsWidth,
                         background: "rgba(0, 0, 0, 0.8)",
                         border: "1px solid #333",
                         borderRadius: 10,
