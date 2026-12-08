@@ -38,7 +38,7 @@ jobs:
           python -m twine check dist/*
 
       - name: Check that the bundled media are real files
-        run: python scripts/check_dist_media.py dist/*
+        run: python .github/scripts/check_dist_media.py dist/*
 
       - name: Keep the distributions for the publish job
         uses: actions/upload-artifact@v4
