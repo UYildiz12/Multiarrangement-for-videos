@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 from sqlalchemy.engine import Connection
 
@@ -665,7 +666,10 @@ def create_session(study_id: UUID, participant_id: str) -> SessionStartResponse:
     status_code=status.HTTP_201_CREATED,
 )
 async def start_session(study_id: UUID, session: SessionCreate) -> SessionStartResponse:
-    return create_session(study_id, session.participant_id)
+    # The first session of a study builds its schedule, which takes seconds to minutes for
+    # settings outside the stored portfolio. Run it in a worker thread so the event loop keeps
+    # serving every other request meanwhile.
+    return await run_in_threadpool(create_session, study_id, session.participant_id)
 
 
 @router.get("/sessions/{session_id}", response_model=SessionResponse)
