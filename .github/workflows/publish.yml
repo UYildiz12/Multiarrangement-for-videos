@@ -13,6 +13,10 @@ jobs:
     steps:
       - name: Check out the tagged commit
         uses: actions/checkout@v4
+        with:
+          # The bundled videos and audio are stored in Git LFS. Without this the wheel ships
+          # 132-byte pointer files instead of media (releases 1.0.0 to 1.0.5).
+          lfs: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -32,6 +36,9 @@ jobs:
           python -m pip install --upgrade build twine
           python -m build
           python -m twine check dist/*
+
+      - name: Check that the bundled media are real files
+        run: python scripts/check_dist_media.py dist/*
 
       - name: Keep the distributions for the publish job
         uses: actions/upload-artifact@v4
