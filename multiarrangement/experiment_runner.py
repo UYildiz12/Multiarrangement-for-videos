@@ -702,9 +702,9 @@ def run_multiarrangement_experiment(
 
     # Handle batches input
     if isinstance(batches, (str, Path)):
-        # Load from file
-        with open(batches, 'r') as f:
-            batch_list = [[int(num) for num in line.strip().replace('(', '').replace(')', '').split(', ')] for line in f]
+        # Load from file with the shared reader: skips blank and '#' lines, accepts "0,1,2", "0, 1, 2" and "(0, 1, 2)"
+        from .utils.file_utils import load_batches
+        batch_list = load_batches(batches)
     else:
         # Use provided list
         batch_list = batches
