@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
@@ -482,6 +483,15 @@ def _validate_and_sort_stimuli(study_id: UUID | str) -> list[dict[str, Any]]:
 # Set-cover schedules are deterministic per (study, size, config), so cache
 # them: regenerating on every session start costs up to seconds per participant.
 _SCHEDULE_CACHE: dict[tuple, list[list[int]]] = {}
+# Session starts run in worker threads, so several participants can start a new study at once.
+# One lock per cache key makes the first of them build the schedule while the others wait for it.
+_SCHEDULE_LOCKS: dict[tuple, threading.Lock] = {}
+_SCHEDULE_LOCKS_GUARD = threading.Lock()
+
+
+def _schedule_lock(key: tuple) -> threading.Lock:
+    with _SCHEDULE_LOCKS_GUARD:
+        return _SCHEDULE_LOCKS.setdefault(key, threading.Lock())
 
 
 def _get_or_create_schedule(
@@ -497,15 +507,18 @@ def _get_or_create_schedule(
            round(max_extra_fraction, 3))
     cached = _SCHEDULE_CACHE.get(key)
     if cached is None:
-        cached = generate_batches(
-            n_stimuli,
-            batch_size,
-            seed=42,
-            flex=flex,
-            algorithm=algorithm,
-            max_extra_fraction=max_extra_fraction,
-        )
-        _SCHEDULE_CACHE[key] = cached
+        with _schedule_lock(key):
+            cached = _SCHEDULE_CACHE.get(key)
+            if cached is None:
+                cached = generate_batches(
+                    n_stimuli,
+                    batch_size,
+                    seed=42,
+                    flex=flex,
+                    algorithm=algorithm,
+                    max_extra_fraction=max_extra_fraction,
+                )
+                _SCHEDULE_CACHE[key] = cached
     return [list(batch) for batch in cached]
 
 
@@ -518,15 +531,18 @@ def _get_or_create_repeat_schedule(study_id: UUID | str, n_stimuli: int, batch_s
     if cached is None:
         from multiarrangement.core.budget import repeat_schedule
 
-        try:
-            cached = repeat_schedule(n_stimuli, batch_size, repeats, seed=42, mode=mode)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,  # Unprocessable Content
-                detail=(f"{repeats} repeats per pair are not available for {n_stimuli} stimuli in trials of "
-                        f"{batch_size}: {exc}. Choose fewer repeats or another batch size."),
-            ) from None
-        _SCHEDULE_CACHE[key] = cached
+        with _schedule_lock(key):
+            cached = _SCHEDULE_CACHE.get(key)
+            if cached is None:
+                try:
+                    cached = repeat_schedule(n_stimuli, batch_size, repeats, seed=42, mode=mode)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=422,  # Unprocessable Content
+                        detail=(f"{repeats} repeats per pair are not available for {n_stimuli} stimuli in trials of "
+                                f"{batch_size}: {exc}. Choose fewer repeats or another batch size."),
+                    ) from None
+                _SCHEDULE_CACHE[key] = cached
     return [list(batch) for batch in cached]
 
 

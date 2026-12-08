@@ -45,3 +45,36 @@ async def test_a_slow_schedule_build_does_not_block_other_requests(monkeypatch):
     # A blocked event loop holds the health check until the 1 s build ends.
     assert answered_after < 0.8, f"/health answered {answered_after:.2f} s after the session start began"
     assert session.status_code == 201, session.text
+
+
+def test_participants_starting_together_share_one_schedule_build(monkeypatch, client):
+    import threading
+
+    real_generate = sessions_router.generate_batches
+    calls = []
+
+    def slow_generate(*args, **kwargs):
+        calls.append(args)
+        time.sleep(0.5)
+        return real_generate(*args, **kwargs)
+
+    monkeypatch.setattr(sessions_router, "generate_batches", slow_generate)
+    monkeypatch.setattr(sessions_router, "_SCHEDULE_CACHE", {})
+
+    study = client.post("/api/v1/studies", json={
+        "name": "Shared build", "paradigm": "setcover", "language": "en", "config": {"batch_size": 4},
+    }).json()
+    stimuli = [{"ordinal": i, "filename": f"clip{i}", "media_type": "video",
+                "media_url": f"/videos/clip{i}.mp4"} for i in range(8)]
+    assert client.post(f"/api/v1/studies/{study['id']}/stimuli", json={"stimuli": stimuli}).status_code == 200
+
+    results = []
+    threads = [threading.Thread(target=lambda i=i: results.append(
+        sessions_router.create_session(study["id"], f"p{i}"))) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(results) == 6
+    assert len(calls) == 1, f"{len(calls)} builds ran for one study"
