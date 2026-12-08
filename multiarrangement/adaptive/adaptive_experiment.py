@@ -391,6 +391,8 @@ class AdaptiveMultiarrangementExperiment:
         meta = {
             "participant_id": self.participant_id,
             "n_items": int(self.n),
+            # False when ESC or a window close stopped the run before the stopping rule was met
+            "completed": bool(self.experiment_completed),
             # Ensure JSON-serializable Python ints for trial indices
             "trials": [[int(i) for i in t.subset] for t in self.trials],
             "evidence_threshold": float(self.config.evidence_threshold),

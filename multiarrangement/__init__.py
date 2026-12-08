@@ -397,14 +397,21 @@ def multiarrangement(
     
     Returns:
         Results: convenience wrapper with matrix/labels and plotting helpers.
+        If the participant presses ESC or closes the window during the trials, the run stops and the
+        trials completed so far are fused, saved and returned; the metadata JSON then records
+        "completed": false and "trials_completed", and pairs not yet shown stay 0 in the matrix.
+        None is returned only when the run is cancelled before the first trial (mixed media
+        declined, or the window closed on the start screen).
     
          Example:
          >>> import multiarrangement as ma
          >>> batches = ma.create_batches(42, 6)
          >>> result_file = ma.multiarrangement("./videos", batches, "./results")
     """
+    from pathlib import Path
     from .experiment_runner import run_multiarrangement_experiment
     from .results import Results
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
     csv_path = run_multiarrangement_experiment(
         input_dir=input_dir,
         batches=batches,
@@ -599,11 +606,17 @@ def multiarrangement_adaptive(
     Minimal usage:
         >>> import multiarrangement as ma
         >>> ma.multiarrangement_adaptive("./videos", output_dir="./results")
+
+    If the participant presses ESC or closes the window before the stopping rule is met, the
+    trials completed so far are saved and returned; the metadata JSON then records "completed": false.
     """
+    from pathlib import Path
     from .adaptive.adaptive_experiment import AdaptiveConfig, AdaptiveMultiarrangementExperiment
     from .results import Results
     from .ui.fullscreen_interface import FullscreenInterface
     from .ui.interface import MultiarrangementInterface
+
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     cfg = AdaptiveConfig(
         evidence_threshold=evidence_threshold,
@@ -653,6 +666,10 @@ def multiarrangement_adaptive(
     if isinstance(instructions, list):
         interface.custom_instructions = instructions
     interface.run()
+    if not exp.is_experiment_complete():
+        # ESC or a window close ended the run early: keep the trials completed so far
+        print(f"Stopped early: saving the {len(exp.trials)} trials completed so far")
+        exp.save_results()
     # Return a Results object with the final RDM and labels
     try:
         res = Results(matrix=exp.D_est.astype(float), labels=list(exp.video_names), meta={

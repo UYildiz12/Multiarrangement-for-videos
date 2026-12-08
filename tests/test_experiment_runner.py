@@ -85,3 +85,75 @@ def test_video_instruction_screens_still_draw_when_a_clip_cannot_be_read(tmp_pat
     show_instructions_pygame(mode="video", language="en")
 
     assert state["screens"] == 9
+
+
+def _scripted_events(monkeypatch, script):
+    """Feed one scripted event list per pygame.event.get() call; fail instead of hanging when the script runs out."""
+    script = list(script)
+    idle = {"polls": 0}
+
+    def poll(*args, **kwargs):
+        if script:
+            return script.pop(0)
+        idle["polls"] += 1
+        if idle["polls"] > 2000:
+            raise AssertionError("the experiment kept waiting after the scripted events ran out")
+        return []
+
+    monkeypatch.setattr(pygame.event, "get", poll)
+
+
+SPACE = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)
+ESC = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+FOUR_ITEM_BATCHES = [[0, 1, 2], [1, 2, 3], [0, 1, 3], [0, 2, 3]]
+
+
+def _saved_meta(folder: Path) -> dict:
+    import json
+
+    (meta_path,) = folder.glob("*_meta_*.json")
+    return json.loads(meta_path.read_text(encoding="utf-8"))
+
+
+def test_escape_after_a_trial_saves_it_and_returns_results(tmp_path, monkeypatch, headless):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import multiarrangement as ma
+    import multiarrangement.experiment_runner as runner
+
+    media = _image_folder(tmp_path / "media", 4)
+    out = tmp_path / "out" / "nested"
+    done = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(190, 835), button=1)  # windowed Done button centre
+    # start screen, three image previews, Done; then three previews and ESC on the second arrangement
+    _scripted_events(monkeypatch, [[SPACE], [SPACE], [SPACE], [SPACE], [done], [SPACE], [SPACE], [SPACE], [ESC]])
+    monkeypatch.setattr(runner, "check_all_inside_improved", lambda *args, **kwargs: True)
+
+    results = ma.multiarrangement(str(media), FOUR_ITEM_BATCHES, str(out), fullscreen=False, instructions=None)
+
+    meta = _saved_meta(out)
+    assert meta["completed"] is False
+    assert meta["trials_completed"] == 1 and len(meta["trials"]) == 1
+    assert np.count_nonzero(results.matrix) > 0
+    results.savefig(out / "rdm_setcover.png", title="Set-cover RDM")
+    assert (out / "rdm_setcover.png").exists()
+
+
+def test_escape_during_a_video_preview_saves_instead_of_exiting(tmp_path, monkeypatch, headless):
+    import shutil
+
+    import multiarrangement as ma
+    from multiarrangement.utils.file_utils import resolve_packaged_dir
+
+    media = tmp_path / "media"
+    media.mkdir()
+    for clip in sorted(resolve_packaged_dir("15videos").glob("*.avi"))[:4]:
+        shutil.copy(clip, media / clip.name)
+    out = tmp_path / "out"
+    _scripted_events(monkeypatch, [[SPACE], [ESC]])  # start screen, then ESC while the first clip plays
+
+    results = ma.multiarrangement(str(media), FOUR_ITEM_BATCHES, str(out), fullscreen=False, instructions=None)
+
+    meta = _saved_meta(out)
+    assert meta["completed"] is False and meta["trials_completed"] == 0
+    assert results.matrix.shape == (4, 4)
