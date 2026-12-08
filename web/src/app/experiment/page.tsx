@@ -10,6 +10,7 @@ import { apiFetch } from "../lib/api";
 import { deriveTrialAdvanceState, getExperimentResultsBackTarget } from "../lib/experimentHelpers";
 import { getExperimentArenaSize } from "../lib/experimentDisplay";
 import { getCachedMedia } from "../lib/mediaCache";
+import { useStimulusHydration, type HydrationSources } from "../lib/useStimulusHydration";
 
 interface ResultsResponse {
     rdm: number[][];
@@ -137,6 +138,12 @@ async function captureVideoThumbnail(url: string): Promise<string | null> {
     });
 }
 
+const HYDRATION_SOURCES: HydrationSources = {
+    getCachedMedia,
+    captureThumbnail: captureVideoThumbnail,
+    createObjectUrl: (blob) => URL.createObjectURL(blob),
+};
+
 function LoadingFallback() {
     const lang = getStoredLanguage();
     return (
@@ -198,8 +205,6 @@ function ExperimentContent() {
     const [arenaSize, setArenaSize] = useState(600);
 
     // Chain state
-    const hydrationDoneRef = useRef(false);
-    const hydrationKeyRef = useRef<string | null>(null);
     const submittingTrialRef = useRef(false);
     const [chainToken, setChainToken] = useState<string | null>(null);
     const [chainName, setChainName] = useState<string | null>(null);
@@ -253,8 +258,6 @@ function ExperimentContent() {
             sessionStorage.removeItem("experimentStudyId");
             sessionStorage.removeItem("experimentInstructions");
             sessionStorage.setItem("experimentSessionId", fromQuery);
-            hydrationDoneRef.current = false;
-            hydrationKeyRef.current = null;
         }
         setSessionId(resolvedSessionId);
         const storedStudyId = sessionStorage.getItem("experimentStudyId");
@@ -465,9 +468,9 @@ function ExperimentContent() {
         };
     }, [sessionId]);
 
+    const missingMedia = stimuli.some((s) => !s.mediaUrl);
     useEffect(() => {
-        if (!sessionId || stimuli.length === 0) return;
-        if (!stimuli.some((s) => !s.mediaUrl)) return;
+        if (!sessionId || !missingMedia) return;
         let cancelled = false;
         const refresh = async () => {
             try {
@@ -497,7 +500,18 @@ function ExperimentContent() {
                 });
 
                 if (!cancelled) {
-                    setStimuli(mapped);
+                    // Keep media restored from this browser's cache while the request was out.
+                    setStimuli((current) => {
+                        const byId = new Map(current.map((c) => [c.id, c]));
+                        return mapped.map((m) => {
+                            const c = byId.get(m.id);
+                            return {
+                                ...m,
+                                mediaUrl: m.mediaUrl || c?.mediaUrl || "",
+                                thumbnail: m.thumbnail || c?.thumbnail,
+                            };
+                        });
+                    });
                     setParadigm(session.paradigm);
                     sessionStorage.setItem("experimentStimuli", JSON.stringify(mapped));
                 }
@@ -509,7 +523,7 @@ function ExperimentContent() {
         return () => {
             cancelled = true;
         };
-    }, [sessionId, stimuli]);
+    }, [sessionId, missingMedia]);
 
     useEffect(() => {
         const updateArenaSize = () => {
@@ -520,51 +534,7 @@ function ExperimentContent() {
         return () => window.removeEventListener("resize", updateArenaSize);
     }, [stimuli.length, subsetIndices.length]);
 
-    useEffect(() => {
-        if (stimuli.length === 0 || hydrationDoneRef.current) return;
-        const hydrationKey = stimuli.map((s) => s.id).join(",");
-        if (hydrationKeyRef.current === hydrationKey) return;
-        hydrationKeyRef.current = hydrationKey;
-        let cancelled = false;
-        const hydrate = async () => {
-            for (const s of stimuli) {
-                if (cancelled) return;
-                let changed = false;
-                let mediaUrl = s.mediaUrl;
-                let thumbnail = s.thumbnail;
-
-                if (!mediaUrl || mediaUrl.startsWith("blob:")) {
-                    const cached = await getCachedMedia(s.label);
-                    if (cached) {
-                        mediaUrl = URL.createObjectURL(cached.blob);
-                        if (!thumbnail && cached.thumbnail) {
-                            thumbnail = cached.thumbnail;
-                        }
-                        changed = true;
-                    }
-                }
-
-                if (!thumbnail && s.mediaType === "video" && mediaUrl) {
-                    const captured = await captureVideoThumbnail(mediaUrl);
-                    if (captured) {
-                        thumbnail = captured;
-                        changed = true;
-                    }
-                }
-
-                if (changed && !cancelled) {
-                    setStimuli((current) => current.map((item) => (
-                        item.id === s.id ? { ...item, mediaUrl, thumbnail } : item
-                    )));
-                }
-            }
-            if (!cancelled) hydrationDoneRef.current = true;
-        };
-        hydrate();
-        return () => {
-            cancelled = true;
-        };
-    }, [stimuli]);
+    useStimulusHydration(stimuli, setStimuli, HYDRATION_SOURCES);
 
     const applyNextTrial = useCallback((next: NextTrialResponse) => {
         const now = Date.now();
