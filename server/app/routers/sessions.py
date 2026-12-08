@@ -4,14 +4,18 @@ Session and trial management endpoints backed by durable storage.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import random
+import threading
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 from sqlalchemy.engine import Connection
 
@@ -481,6 +485,33 @@ def _validate_and_sort_stimuli(study_id: UUID | str) -> list[dict[str, Any]]:
 # Set-cover schedules are deterministic per (study, size, config), so cache
 # them: regenerating on every session start costs up to seconds per participant.
 _SCHEDULE_CACHE: dict[tuple, list[list[int]]] = {}
+# Session starts run in worker threads, so several participants can start a new study at once.
+# One lock per cache key makes the first of them build the schedule while the others wait for it.
+_SCHEDULE_LOCKS: dict[tuple, threading.Lock] = {}
+_SCHEDULE_LOCKS_GUARD = threading.Lock()
+
+
+def _schedule_lock(key: tuple) -> threading.Lock:
+    with _SCHEDULE_LOCKS_GUARD:
+        return _SCHEDULE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _study_slot_lock(study_id: UUID | str) -> threading.Lock:
+    return _schedule_lock(("session-slot", str(study_id)))
+
+
+# Routes that start a session from an invite or chain token check whether the token was used and
+# then create the session in a worker thread. One asyncio lock per token keeps two quick requests
+# for the same token from both creating a session, while other tokens proceed in parallel.
+_START_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def session_start_lock(key: str) -> asyncio.Lock:
+    lock = _START_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _START_LOCKS[key] = lock
+    return lock
 
 
 def _get_or_create_schedule(
@@ -496,15 +527,18 @@ def _get_or_create_schedule(
            round(max_extra_fraction, 3))
     cached = _SCHEDULE_CACHE.get(key)
     if cached is None:
-        cached = generate_batches(
-            n_stimuli,
-            batch_size,
-            seed=42,
-            flex=flex,
-            algorithm=algorithm,
-            max_extra_fraction=max_extra_fraction,
-        )
-        _SCHEDULE_CACHE[key] = cached
+        with _schedule_lock(key):
+            cached = _SCHEDULE_CACHE.get(key)
+            if cached is None:
+                cached = generate_batches(
+                    n_stimuli,
+                    batch_size,
+                    seed=42,
+                    flex=flex,
+                    algorithm=algorithm,
+                    max_extra_fraction=max_extra_fraction,
+                )
+                _SCHEDULE_CACHE[key] = cached
     return [list(batch) for batch in cached]
 
 
@@ -517,15 +551,18 @@ def _get_or_create_repeat_schedule(study_id: UUID | str, n_stimuli: int, batch_s
     if cached is None:
         from multiarrangement.core.budget import repeat_schedule
 
-        try:
-            cached = repeat_schedule(n_stimuli, batch_size, repeats, seed=42, mode=mode)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,  # Unprocessable Content
-                detail=(f"{repeats} repeats per pair are not available for {n_stimuli} stimuli in trials of "
-                        f"{batch_size}: {exc}. Choose fewer repeats or another batch size."),
-            ) from None
-        _SCHEDULE_CACHE[key] = cached
+        with _schedule_lock(key):
+            cached = _SCHEDULE_CACHE.get(key)
+            if cached is None:
+                try:
+                    cached = repeat_schedule(n_stimuli, batch_size, repeats, seed=42, mode=mode)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=422,  # Unprocessable Content
+                        detail=(f"{repeats} repeats per pair are not available for {n_stimuli} stimuli in trials of "
+                                f"{batch_size}: {exc}. Choose fewer repeats or another batch size."),
+                    ) from None
+                _SCHEDULE_CACHE[key] = cached
     return [list(batch) for batch in cached]
 
 
@@ -574,87 +611,92 @@ def create_session(study_id: UUID, participant_id: str) -> SessionStartResponse:
             duration = stimulus.get("duration_seconds")
             durations[index] = float(duration) if duration is not None else 0.0
 
-    counterbalance_index = 0
-    if batches and study["paradigm"] == Paradigm.SETCOVER:
-        family_size = max(
-            1,
-            int(study["config"].get("counterbalance_family_size", 16)),
-        )
-        counterbalance_index = len(list_sessions_for_study(study_id)) % family_size
-        try:
-            from coverlib.ordering import prepare_schedule_for_participant
-
-            batches = prepare_schedule_for_participant(
-                n_stimuli,
-                batches,
-                participant_index=counterbalance_index,
-                counterbalance=bool(
-                    study["config"].get("counterbalance_schedules", True)
-                ),
-                counterbalance_family_size=family_size,
-                optimize_order=bool(
-                    study["config"].get("optimize_trial_order", True)
-                ),
-                durations=durations,
-                seed=42,
+    # The counterbalance slot is the number of sessions so far, so counting and inserting must not
+    # interleave with another start of the same study (starts run in worker threads).
+    with _study_slot_lock(study_id):
+        counterbalance_index = 0
+        if batches and study["paradigm"] == Paradigm.SETCOVER:
+            family_size = max(
+                1,
+                int(study["config"].get("counterbalance_family_size", 16)),
             )
-        except Exception:
-            # The cached certified block set remains valid even if optional
-            # presentation-level optimization is unavailable.
-            pass
+            counterbalance_index = len(list_sessions_for_study(study_id)) % family_size
+            try:
+                from coverlib.ordering import prepare_schedule_for_participant
 
-    long_clip_mask = None
-    long_clip_threshold_seconds = study["config"].get("long_clip_threshold_seconds")
-    if durations is not None and long_clip_threshold_seconds is not None:
-        try:
-            long_clip_mask = durations >= float(long_clip_threshold_seconds)
-        except Exception:
-            long_clip_mask = None
+                batches = prepare_schedule_for_participant(
+                    n_stimuli,
+                    batches,
+                    participant_index=counterbalance_index,
+                    counterbalance=bool(
+                        study["config"].get("counterbalance_schedules", True)
+                    ),
+                    counterbalance_family_size=family_size,
+                    optimize_order=bool(
+                        study["config"].get("optimize_trial_order", True)
+                    ),
+                    durations=durations,
+                    seed=42,
+                )
+            except Exception:
+                # The cached certified block set remains valid even if optional
+                # presentation-level optimization is unavailable.
+                pass
 
-    pairs = None
-    if study["paradigm"] == Paradigm.PAIRWISE and n_stimuli >= 2:
-        pairs = list(itertools.combinations(range(n_stimuli), 2))
-        if study["config"].get("randomize_pairs", True):
-            random.shuffle(pairs)
+        long_clip_mask = None
+        long_clip_threshold_seconds = study["config"].get("long_clip_threshold_seconds")
+        if durations is not None and long_clip_threshold_seconds is not None:
+            try:
+                long_clip_mask = durations >= float(long_clip_threshold_seconds)
+            except Exception:
+                long_clip_mask = None
 
-    started_at_iso = utcnow_iso()
-    session = {
-        "id": session_id,
-        "study_id": study_id,
-        "participant_id": participant_id,
-        "status": SessionStatus.IN_PROGRESS,
-        "current_trial_index": 0,
-        "started_at": _parse_dt(started_at_iso),
-        "completed_at": None,
-        "batches": batches or [],
-        "pairs": pairs or [],
-        "D": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
-        "W_raw": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
-        "W_sched": np.zeros((n_stimuli, n_stimuli)) if study["paradigm"] == Paradigm.ADAPTIVE and n_stimuli > 0 else None,
-        "trial_arrangements": [],
-        "seen": seen,
-        "recent": recent,
-        "inclusion_counts": inclusion_counts,
-        "durations": durations,
-        "last_subset": None,
-        "last_anchor_pair": None,
-        "long_clip_mask": long_clip_mask,
-        "pairwise_ratings": {},
-        "counterbalance_index": counterbalance_index,
-    }
+        pairs = None
+        if study["paradigm"] == Paradigm.PAIRWISE and n_stimuli >= 2:
+            pairs = list(itertools.combinations(range(n_stimuli), 2))
+            if study["config"].get("randomize_pairs", True):
+                # Own generator: schedule builds reseed the global random module with 42, and they
+                # now run in worker threads, so the global state is neither random nor private here.
+                random.Random().shuffle(pairs)
 
-    payload = {
-        "id": str(session_id),
-        "study_id": str(study_id),
-        "participant_id": participant_id,
-        "status": SessionStatus.IN_PROGRESS.value,
-        "current_trial_index": 0,
-        "started_at": started_at_iso,
-        "completed_at": None,
-        "state_json": serialize_session_state(session),
-    }
-    with connect() as conn:
-        conn.execute(sessions_table.insert().values(**payload))
+        started_at_iso = utcnow_iso()
+        session = {
+            "id": session_id,
+            "study_id": study_id,
+            "participant_id": participant_id,
+            "status": SessionStatus.IN_PROGRESS,
+            "current_trial_index": 0,
+            "started_at": _parse_dt(started_at_iso),
+            "completed_at": None,
+            "batches": batches or [],
+            "pairs": pairs or [],
+            "D": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
+            "W_raw": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
+            "W_sched": np.zeros((n_stimuli, n_stimuli)) if study["paradigm"] == Paradigm.ADAPTIVE and n_stimuli > 0 else None,
+            "trial_arrangements": [],
+            "seen": seen,
+            "recent": recent,
+            "inclusion_counts": inclusion_counts,
+            "durations": durations,
+            "last_subset": None,
+            "last_anchor_pair": None,
+            "long_clip_mask": long_clip_mask,
+            "pairwise_ratings": {},
+            "counterbalance_index": counterbalance_index,
+        }
+
+        payload = {
+            "id": str(session_id),
+            "study_id": str(study_id),
+            "participant_id": participant_id,
+            "status": SessionStatus.IN_PROGRESS.value,
+            "current_trial_index": 0,
+            "started_at": started_at_iso,
+            "completed_at": None,
+            "state_json": serialize_session_state(session),
+        }
+        with connect() as conn:
+            conn.execute(sessions_table.insert().values(**payload))
 
     return _build_session_start_response(session, study, stimuli)
 
@@ -665,7 +707,10 @@ def create_session(study_id: UUID, participant_id: str) -> SessionStartResponse:
     status_code=status.HTTP_201_CREATED,
 )
 async def start_session(study_id: UUID, session: SessionCreate) -> SessionStartResponse:
-    return create_session(study_id, session.participant_id)
+    # The first session of a study builds its schedule, which takes seconds to minutes for
+    # settings outside the stored portfolio. Run it in a worker thread so the event loop keeps
+    # serving every other request meanwhile.
+    return await run_in_threadpool(create_session, study_id, session.participant_id)
 
 
 @router.get("/sessions/{session_id}", response_model=SessionResponse)

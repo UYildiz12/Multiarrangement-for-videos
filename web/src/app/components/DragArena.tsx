@@ -159,6 +159,15 @@ export function getTokenRadiusForStimulusCount(stimulusCount: number, arenaSize:
   return computeSeatLayout(stimulusCount, arenaSize).radius;
 }
 
+function containerSizeFor(layout: SeatLayout, arenaSize: number): number {
+  return Math.max(layout.containerSize, arenaSize + layout.radius * 2 + MIN_SEAT_GAP * 2);
+}
+
+/** Side of the square the arena occupies on screen: the circle plus the start seats around it. */
+export function arenaContainerSize(stimulusCount: number, arenaSize: number): number {
+  return containerSizeFor(computeSeatLayout(stimulusCount, arenaSize), arenaSize);
+}
+
 export default function DragArena({
   stimuli,
   onPositionsChange,
@@ -199,7 +208,7 @@ export default function DragArena({
     [stimuli.length, size]
   );
   const itemRadius = seatLayout.radius;
-  const containerSize = Math.max(seatLayout.containerSize, size + itemRadius * 2 + MIN_SEAT_GAP * 2);
+  const containerSize = containerSizeFor(seatLayout, size);
   containerSizeRef.current = containerSize;
 
   // Stable key representing which stimuli are shown (IDs only, not metadata like thumbnails)
@@ -221,7 +230,11 @@ export default function DragArena({
     }));
     setItems(newItems);
     setDraggedId(null);
-    setZoom(1);
+    // A participant who zoomed out to see every token keeps that view on the next trial.
+    // Zooming in is reset, because it would hide the start seats.
+    const keptZoom = Math.min(zoomRef.current, 1);
+    zoomRef.current = keptZoom;
+    setZoom(keptZoom);
     setPan({ x: 0, y: 0 });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stimuliKey, trialIndex, size]);

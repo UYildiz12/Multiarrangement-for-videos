@@ -116,3 +116,23 @@ def test_pairwise_invalid_submit(pairwise_study):
     })
     # Should fail because rating is required for PAIRWISE
     assert bad_resp.status_code == 400
+
+
+def test_pair_order_does_not_follow_the_global_random_seed(client):
+    """Schedule builds call random.seed(42); pairwise order must not repeat after them."""
+    import random
+
+    study = client.post("/api/v1/studies", json={"name": "Order", "paradigm": "pairwise", "language": "en"}).json()
+    stimuli = [{"ordinal": i, "filename": f"clip{i}", "media_type": "video", "media_url": f"/videos/clip{i}.mp4"}
+               for i in range(8)]
+    assert client.post(f"/api/v1/studies/{study['id']}/stimuli", json={"stimuli": stimuli}).status_code == 200
+
+    from app.routers import sessions as sessions_router
+
+    orders = []
+    for i in range(3):
+        random.seed(42)
+        resp = client.post(f"/api/v1/studies/{study['id']}/sessions", json={"participant_id": f"p{i}"})
+        assert resp.status_code == 201, resp.text
+        orders.append(tuple(map(tuple, sessions_router.get_session_record(resp.json()["session_id"])["pairs"])))
+    assert len(set(orders)) > 1

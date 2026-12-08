@@ -320,40 +320,20 @@ class VideoProcessor:
         import subprocess
         import platform
         import threading
-        import time
-        import wave
-        import contextlib
         import os
-        
-        def get_audio_duration(audio_path):
-            """Get audio duration in seconds."""
-            try:
-                if str(audio_path).lower().endswith('.wav'):
-                    with contextlib.closing(wave.open(str(audio_path), 'r')) as f:
-                        frames = f.getnframes()
-                        rate = f.getframerate()
-                        duration = frames / float(rate)
-                        return duration
-                else:
-                    # For other formats, estimate based on file size
-                    file_size = os.path.getsize(audio_path)
-                    # Rough estimate: 1MB ≈ 1 minute for compressed audio
-                    estimated_duration = (file_size / (1024 * 1024)) * 60
-                    return max(estimated_duration, 3)  # Minimum 3 seconds
-            except:
-                return 5  # Default fallback
-        
+
         def play_audio():
             try:
                 system = platform.system()
                 if system == "Windows":
-                    # Use Windows Media Player in background
-                    subprocess.run(["start", "/min", "wmplayer", str(audio_path)], shell=True)
-                    # Wait for actual audio duration
-                    duration = get_audio_duration(audio_path)
-                    time.sleep(duration + 1)  # Add 1 second buffer
-                    # Close the player
-                    subprocess.run(["taskkill", "/f", "/im", "wmplayer.exe"], shell=True, stderr=subprocess.DEVNULL)
+                    # Never close player processes: other Media Player windows on the machine are not ours
+                    if Path(audio_path).suffix.lower() == '.wav':
+                        # Built-in WAV playback in the background, no window
+                        import winsound
+                        winsound.PlaySound(str(audio_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                    else:
+                        # Hand other formats to the default player
+                        os.startfile(str(audio_path))
                 elif system == "Darwin":  # macOS
                     # Use afplay which plays until completion
                     subprocess.run(["afplay", str(audio_path)])
@@ -367,7 +347,7 @@ class VideoProcessor:
                     print(f"Cannot play audio on {system}. Please play {audio_path} manually.")
             except Exception as e:
                 print(f"Error playing audio {audio_path}: {e}")
-                print(f"🔊 Audio file: {audio_path.name}")
+                print(f"Audio file: {audio_path.name}")
         
         # Run audio playback in a separate thread
         audio_thread = threading.Thread(target=play_audio)

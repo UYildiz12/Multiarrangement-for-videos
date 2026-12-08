@@ -1,8 +1,11 @@
 # Certified scheduling
 
 The active objective is compact and balanced complete coverage, with no
-connectivity constraint. Production balanced mode allows zero extra trials by
-default. The September 2026 refinements and proofs are documented in
+connectivity constraint. In the Python package, `create_batches` allows no
+extra trials by default and returns the compact schedule unless
+`max_extra_fraction=0.25` is passed. The hosted setup page's balanced mode
+allows up to 25% extra trials, so (80, 8) gives 136 trials there and 122 in
+Python by default. The September 2026 refinements and proofs are documented in
 [`docs/compact-balanced-design.md`](docs/compact-balanced-design.md).
 
 The current portfolio stores 1,150 verified schedules for all 756 settings with

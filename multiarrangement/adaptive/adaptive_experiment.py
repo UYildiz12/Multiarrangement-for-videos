@@ -100,6 +100,10 @@ class AdaptiveMultiarrangementExperiment:
             # If no videos, allow audio files based on extension check
             supported = {'.mp3', '.wav', '.ogg', '.flac', '.aac', '.m4a'}
             self.video_files = [f for f in os.listdir(self.input_directory) if Path(f).suffix.lower() in supported]
+        if not self.video_files:
+            # If no videos or audio, allow image files (same extensions as set-cover)
+            supported = {'.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif', '.webp'}
+            self.video_files = [f for f in os.listdir(self.input_directory) if Path(f).suffix.lower() in supported]
 
         if not self.video_files:
             raise ValueError(f"No supported media files found in {self.input_directory}")
@@ -387,6 +391,8 @@ class AdaptiveMultiarrangementExperiment:
         meta = {
             "participant_id": self.participant_id,
             "n_items": int(self.n),
+            # False when ESC or a window close stopped the run before the stopping rule was met
+            "completed": bool(self.experiment_completed),
             # Ensure JSON-serializable Python ints for trial indices
             "trials": [[int(i) for i in t.subset] for t in self.trials],
             "evidence_threshold": float(self.config.evidence_threshold),

@@ -439,6 +439,11 @@ class BaseInterface(ABC):
                     # Image thumbnail from image file
                     img = self.video_processor.load_image(video_path)
                     surface = self.video_processor.create_circular_frame_surface(img, 35)
+                    try:
+                        surface = surface.convert_alpha()
+                    except Exception:
+                        pass
+                    self.video_thumbnails[video_name] = surface
                 else:
                     # Video thumbnail from first frame
                     first_frame = self.video_processor.get_first_frame(video_path)

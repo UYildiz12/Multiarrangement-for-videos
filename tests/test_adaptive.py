@@ -186,3 +186,77 @@ def test_repeat_avoidance_never_exceeds_max_subset_size(tmp_path, monkeypatch):
     assert len(nxt) == 4
     assert set(nxt) != {0, 1, 2, 3}
     assert nxt[:2] == [0, 1]  # the anchor pair stays
+
+
+def test_adaptive_accepts_images_and_shows_them_like_set_cover(tmp_path, monkeypatch):
+    import cv2
+    import pygame
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    from multiarrangement.ui.interface import MultiarrangementInterface
+
+    for index in range(4):
+        cv2.imwrite(str(tmp_path / f"img_{index}.png"), np.full((60, 80, 3), 50 * index, dtype=np.uint8))
+
+    experiment = AdaptiveMultiarrangementExperiment(input_directory=str(tmp_path))
+    assert sorted(experiment.video_files) == [f"img_{index}.png" for index in range(4)]
+
+    interface = MultiarrangementInterface(experiment)
+    try:
+        interface.setup_display()
+        interface.load_current_batch()
+        # images count as viewed, as in set-cover, and their tokens show the image itself
+        assert all(interface.video_clicked.values())
+        assert all(isinstance(interface.video_thumbnails[f"img_{index}"], pygame.Surface) for index in range(4))
+    finally:
+        pygame.quit()
+
+
+def test_adaptive_escape_saves_completed_trials_and_creates_the_output_folder(tmp_path, monkeypatch):
+    import json
+
+    import cv2
+    import matplotlib
+    import pygame
+
+    matplotlib.use("Agg")
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    import multiarrangement as ma
+    from multiarrangement.ui.interface import BaseInterface
+
+    media = tmp_path / "media"
+    media.mkdir()
+    for index in range(4):
+        cv2.imwrite(str(media / f"img_{index}.png"), np.full((60, 80, 3), 50 * index, dtype=np.uint8))
+    out = tmp_path / "out" / "nested"
+
+    space = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)
+    escape = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+    done = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(100, 925), button=1)  # windowed Done button centre
+    # nine instruction screens, one frame to lay out the tokens, Done, one frame, ESC
+    script = [[space]] * 9 + [[], [done], [], [escape]]
+    idle = {"polls": 0}
+
+    def poll(*args, **kwargs):
+        if script:
+            return script.pop(0)
+        idle["polls"] += 1
+        if idle["polls"] > 2000:
+            raise AssertionError("the experiment kept waiting after the scripted events ran out")
+        return []
+
+    monkeypatch.setattr(pygame.event, "get", poll)
+    monkeypatch.setattr(BaseInterface, "check_completion_criteria", lambda self, *args, **kwargs: True)
+    try:
+        results = ma.multiarrangement_adaptive(str(media), str(out), fullscreen=False, evidence_threshold=100.0)
+    finally:
+        pygame.quit()
+
+    (meta_path,) = out.glob("*_meta.json")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["completed"] is False and len(meta["trials"]) == 1
+    assert np.count_nonzero(results.matrix) > 0
+    results.savefig(out / "rdm_adaptive.png", title="Adaptive LTW RDM")
+    assert (out / "rdm_adaptive.png").exists()

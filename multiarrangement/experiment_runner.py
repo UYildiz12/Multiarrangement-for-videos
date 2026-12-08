@@ -101,15 +101,17 @@ def show_instructions_pygame(mode: str = "video", language: str = "en"):
                             sys.exit()
                 ret, frame = cap.read()
                 if not ret:
+                    # Loop the clip; if it still gives no frame (unreadable file), draw the text alone
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    continue
+                    ret, frame = cap.read()
                 screen.fill((0, 0, 0))
-                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                frame = cv2.resize(frame, (600, 600))
-                frame_surface = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
-                x = (screen.get_width() - 600) // 2
-                y = 80
-                screen.blit(frame_surface, (x, y))
+                if ret:
+                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                    frame = cv2.resize(frame, (600, 600))
+                    frame_surface = pygame.surfarray.make_surface(frame.swapaxes(0, 1))
+                    x = (screen.get_width() - 600) // 2
+                    y = 80
+                    screen.blit(frame_surface, (x, y))
                 # Display instruction text
                 lines = textwrap.wrap(instruction, width=50)
                 total_height = len(lines) * font.get_height()
@@ -433,7 +435,10 @@ def play_video(video_path):
         cv2.destroyAllWindows()
 
 def display_video(video_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
-    """Again function takes a path and plays the video but on the same window"""
+    """Again function takes a path and plays the video but on the same window.
+
+    Returns False when the participant quits (ESC or window close) so the caller can stop and save.
+    """
     # Handle audio files differently  
     if is_audio_file(video_path):
         return  # Audio files are skipped in show_set, so this shouldn't be called
@@ -462,8 +467,7 @@ def display_video(video_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
                 pygame.display.flip()
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
-                        safe_pygame_quit()
-                        sys.exit(0)
+                        return False
                     elif event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE:
                         return
                 pygame.time.wait(delay)
@@ -473,7 +477,7 @@ def display_video(video_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
         cap.release()
 
 def show_set(batch, media_dir, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
-    """Show a preview of each stimulus in the batch (videos or images)."""
+    """Show a preview of each stimulus in the batch (videos or images); False if the participant quit."""
     # Clear screen to pure black before showing videos
     screen.fill(BLACK)
     pygame.display.flip()
@@ -484,9 +488,12 @@ def show_set(batch, media_dir, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
         if is_audio_file(media_path):
             continue
         if is_image_file(media_path):
-            display_image(full_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
+            shown = display_image(full_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
         else:
-            display_video(full_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
+            shown = display_video(full_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
+        if shown is False:
+            return False
+    return True
 
 def get_first_frames(batch, media_dir, show_first_frames, frame_cache):
     """Return thumbnail frames for each stimulus in the batch.
@@ -549,7 +556,7 @@ def get_first_frames(batch, media_dir, show_first_frames, frame_cache):
     return first_frames
 
 def display_image(image_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
-    """Display a still image centered on the screen; exit on SPACE/ESC."""
+    """Display a still image centered on the screen; exit on SPACE/ESC, return False if the window is closed."""
     if not os.path.exists(image_path):
         return
     img = cv2.imread(image_path)
@@ -571,7 +578,7 @@ def display_image(image_path, screen, SCREEN_WIDTH, SCREEN_HEIGHT):
         pygame.display.flip()
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                safe_pygame_quit(); sys.exit(0)
+                return False
             elif event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_SPACE):
                 waiting = False
 
@@ -702,9 +709,9 @@ def run_multiarrangement_experiment(
 
     # Handle batches input
     if isinstance(batches, (str, Path)):
-        # Load from file
-        with open(batches, 'r') as f:
-            batch_list = [[int(num) for num in line.strip().replace('(', '').replace(')', '').split(', ')] for line in f]
+        # Load from file with the shared reader: skips blank and '#' lines, accepts "0,1,2", "0, 1, 2" and "(0, 1, 2)"
+        from .utils.file_utils import load_batches
+        batch_list = load_batches(batches)
     else:
         # Use provided list
         batch_list = batches
@@ -819,7 +826,7 @@ def run_multiarrangement_experiment(
     n_unique_indices = len(all_indices)
     expected_max_index = n_media_files - 1  # Since indices should be 0-based
     
-    print(f"🔍 Validation Check:")
+    print(f"Validation Check:")
     print(f"   Media files found: {n_media_files}")
     print(f"   Unique indices in batches: {n_unique_indices}")
     print(f"   Max index in batches: {max_index}")
@@ -843,7 +850,7 @@ def run_multiarrangement_experiment(
             error_msg += f"   Extra indices: {sorted(extra_indices)}\n"
             
         error_msg += f"\nThis mismatch will cause crashes or incorrect results!"
-        error_msg += f"\n\n💡 SOLUTION:"
+        error_msg += f"\n\nSOLUTION:"
         error_msg += f"\n   # Auto-detect correct number of videos:"
         error_msg += f"\n   n_stimuli = ml.auto_detect_stimuli('{input_dir}')"
         error_msg += f"\n   batches = ml.create_batches(n_videos, batch_size)"
@@ -852,7 +859,7 @@ def run_multiarrangement_experiment(
         
         raise ValueError(error_msg)
     
-    print(f"✅ Found {len(media_files)} media files ({vid} videos, {img} images, {aud} audio)")
+    print(f"Found {len(media_files)} media files ({vid} videos, {img} images, {aud} audio)")
     
     # Shuffle media files
     random.shuffle(media_files)
@@ -913,13 +920,17 @@ def run_multiarrangement_experiment(
     
     # Process each batch
     trial_logs = []  # per-trial subset indices and positions
+    # ESC or closing the window during the trials stops the run; the trials completed so far are still saved
+    aborted = False
     for batch_indexes in batch_list:
         batch_media = [media_files[i] for i in batch_indexes]
         frame_names = []
         
         # PHASE 1: Show videos for this batch (NO BUTTON)
-        print(f"📺 Showing videos for batch {batch_indexes}...")
-        show_set(batch_media, input_dir, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
+        print(f"Showing videos for batch {batch_indexes}...")
+        if show_set(batch_media, input_dir, screen, SCREEN_WIDTH, SCREEN_HEIGHT) is False:
+            aborted = True
+            break
         
         # Clear screen completely after video preview
         screen.fill(BLACK)
@@ -929,7 +940,7 @@ def run_multiarrangement_experiment(
         my_frames = get_first_frames(batch_media, input_dir, show_first_frames, frame_cache)
         
         # PHASE 2: Set up the arrangement interface (WITH BUTTON)
-        print(f"🎯 Now arrange the videos by similarity...")
+        print(f"Now arrange the videos by similarity...")
         screen.fill(BLACK)
         
         # Dynamic circle sizing for fullscreen
@@ -1001,13 +1012,10 @@ def run_multiarrangement_experiment(
             all_clicked = all(frame_clicked[i] or is_image_idx(i) for i in range(len(frames)))
             
             for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    safe_pygame_quit()
-                    return None
-                elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_ESCAPE:
-                        safe_pygame_quit()
-                        return None
+                if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
+                    aborted = True
+                    running = False
+                    break
                 elif event.type == pygame.MOUSEBUTTONDOWN and button_rect.collidepoint(event.pos):
                     if all_inside and all_clicked:
                         # Calculate distances for this trial
@@ -1174,6 +1182,12 @@ def run_multiarrangement_experiment(
             
             pygame.display.flip()
     
+        if aborted:
+            break
+
+    if aborted:
+        print(f"Stopped early: saving the {len(trial_logs)} of {len(batch_list)} trials completed so far")
+
     # Compute fused D_hat using requested weight mode; fusion_used records what was actually done
     fusion_used = str(setcover_weight_mode)
     if setcover_weight_mode == 'max':
@@ -1327,6 +1341,9 @@ def run_multiarrangement_experiment(
             "batches": [[int(x) for x in batch] for batch in batch_list],
             "n_batches": int(len(batch_list)),
             "batch_sizes": [int(len(b)) for b in batch_list],
+            # False when ESC or a window close stopped the run; "coverage" below describes the planned schedule
+            "completed": not aborted,
+            "trials_completed": int(len(trial_logs)),
             "interleaving_max_adjacent_overlap": max_adjacent_overlap,
             "fusion": {
                 "alpha": float(setcover_weight_alpha),

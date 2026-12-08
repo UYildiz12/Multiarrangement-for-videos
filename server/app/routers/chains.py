@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, select, update
 from sqlalchemy.engine import Connection
@@ -22,6 +23,7 @@ from app.routers.sessions import (
     get_session_start_payload,
     get_trials_for_session,
     list_sessions_for_study,
+    session_start_lock,
 )
 from app.routers.studies import get_studies_db, get_study
 from app.schemas import (
@@ -429,8 +431,7 @@ async def create_chain_invites(
     return responses
 
 
-@public_router.post("/{token}/start", response_model=ChainSessionStartResponse)
-async def start_chain_session(token: str) -> ChainSessionStartResponse:
+def _start_chain_session(token: str) -> ChainSessionStartResponse:
     invite = _get_chain_invite(token)
     if invite is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid or expired invite token")
@@ -476,8 +477,14 @@ async def start_chain_session(token: str) -> ChainSessionStartResponse:
     return _chain_start_response(chain_session, chain, session_payload)
 
 
-@public_router.post("/{token}/next", response_model=ChainSessionStartResponse)
-async def advance_chain_session(token: str) -> ChainSessionStartResponse:
+@public_router.post("/{token}/start", response_model=ChainSessionStartResponse)
+async def start_chain_session(token: str) -> ChainSessionStartResponse:
+    # Building a schedule can take seconds, so the start runs in a worker thread (audit finding 20).
+    async with session_start_lock(f"chain:{token}"):
+        return await run_in_threadpool(_start_chain_session, token)
+
+
+def _advance_chain_session(token: str) -> ChainSessionStartResponse:
     invite = _get_chain_invite(token)
     if invite is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid or expired invite token")
@@ -508,6 +515,12 @@ async def advance_chain_session(token: str) -> ChainSessionStartResponse:
         chain_session["status"] = ChainStatus.IN_PROGRESS
     _save_chain_session(chain_session)
     return _chain_start_response(chain_session, chain, session_payload)
+
+
+@public_router.post("/{token}/next", response_model=ChainSessionStartResponse)
+async def advance_chain_session(token: str) -> ChainSessionStartResponse:
+    async with session_start_lock(f"chain:{token}"):
+        return await run_in_threadpool(_advance_chain_session, token)
 
 
 @public_router.get("/{token}/status", response_model=ChainSessionResponse)

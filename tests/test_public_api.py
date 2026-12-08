@@ -71,3 +71,34 @@ def test_adaptive_public_api_exposes_skip_initial_and_alias():
 
     assert parameters["skip_initial"].default is False
     assert parameters["skip_first"].default is None
+
+
+def test_create_batches_prints_on_a_cp1252_console(tmp_path: Path, monkeypatch):
+    import io
+    import sys
+
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+    batches = ma.create_batches(16, 8)
+    batch_file = tmp_path / "batches.txt"
+    batch_file.write_text("0,1,2\n1,2,3\n", encoding="utf-8")
+    loaded = ma.create_batches(batch_file)
+    console.flush()
+
+    assert batches and loaded == [[0, 1, 2], [1, 2, 3]]
+
+
+def test_package_console_messages_are_ascii():
+    import ast
+
+    package_dir = Path(ma.__file__).parent
+    offenders = []
+    for path in sorted(package_dir.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print":
+                for part in ast.walk(node):
+                    if isinstance(part, ast.Constant) and isinstance(part.value, str) and not part.value.isascii():
+                        offenders.append(f"{path.relative_to(package_dir)}:{part.lineno}")
+
+    assert offenders == []
