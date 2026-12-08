@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
-import { apiFetch } from "./api";
+import { API_BASE, apiFetch } from "./api";
 
 interface KeyContextType {
     adminKey: string;
@@ -26,6 +26,16 @@ const KeyContext = createContext<KeyContextType>({
 });
 
 const STORAGE_KEY = "experimenterKey";
+
+export function isLocalApiBase(base: string): boolean {
+    if (!base) return true;
+    try {
+        const host = new URL(base).hostname;
+        return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
+    } catch {
+        return false;
+    }
+}
 const TRUTHY_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 // Only allow auth bypass in development builds — never in production
 const LOCAL_DEV_BYPASS_AUTH =
@@ -65,7 +75,15 @@ export function KeyProvider({ children }: { children: ReactNode }) {
                 return;
             }
 
-            // Auto-detect local keyless mode from backend behavior.
+            // Auto-detect local keyless mode from backend behavior. Only a backend on this machine
+            // runs keyless, so the hosted site skips the probe (it logged a 401 on every page).
+            if (!isLocalApiBase(API_BASE)) {
+                if (!cancelled) {
+                    setIsLocalBypass(false);
+                    setAuthReady(true);
+                }
+                return;
+            }
             try {
                 await apiFetch<unknown[]>("/api/v1/admin/studies");
                 if (!cancelled) {

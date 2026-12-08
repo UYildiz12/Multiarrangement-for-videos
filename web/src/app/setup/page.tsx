@@ -405,7 +405,7 @@ export default function SetupPage() {
         if (adminKey.trim()) {
             return msg;
         }
-        return "Experimenter key required. Enter one on Dashboard, or set LOCAL_DEV_BYPASS_AUTH=1 on the backend.";
+        return "Experimenter key required. Enter one on the Dashboard.";
     };
 
     const addIfNumber = (target: Record<string, unknown>, key: string, value: number | null | undefined) => {
@@ -1487,7 +1487,7 @@ export default function SetupPage() {
                                 ? "Checking auth mode..."
                                 : isLocalBypass
                                     ? "Local keyless mode is active. Entering an experimenter key is optional."
-                                    : <>No experimenter key is set. Add one on the <Link href="/" style={{ color: "#00ff88", textDecoration: "underline" }}>Dashboard</Link> or enable LOCAL_DEV_BYPASS_AUTH=1 on the backend.</>}
+                                    : <>No experimenter key is set. Add one on the <Link href="/" style={{ color: "#00ff88", textDecoration: "underline" }}>Dashboard</Link>.</>}
                         </div>
                     )}
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 12 }}>
