@@ -334,7 +334,7 @@ def batch_generator_cli():
         
         print(f"Generating batches for {args.n_videos} videos, batch size {args.batch_size}")
         print(f"Algorithm: {args.algorithm}")
-        print(f"Schönheim lower bound: {generator.calculate_schonheim_lower_bound()}")
+        print(f"Schonheim lower bound: {generator.calculate_schonheim_lower_bound()}")
         
         # Generate batches using the specified algorithm
         batches = generator.optimize_batches(

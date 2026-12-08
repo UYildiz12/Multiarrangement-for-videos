@@ -819,7 +819,7 @@ def run_multiarrangement_experiment(
     n_unique_indices = len(all_indices)
     expected_max_index = n_media_files - 1  # Since indices should be 0-based
     
-    print(f"🔍 Validation Check:")
+    print(f"Validation Check:")
     print(f"   Media files found: {n_media_files}")
     print(f"   Unique indices in batches: {n_unique_indices}")
     print(f"   Max index in batches: {max_index}")
@@ -843,7 +843,7 @@ def run_multiarrangement_experiment(
             error_msg += f"   Extra indices: {sorted(extra_indices)}\n"
             
         error_msg += f"\nThis mismatch will cause crashes or incorrect results!"
-        error_msg += f"\n\n💡 SOLUTION:"
+        error_msg += f"\n\nSOLUTION:"
         error_msg += f"\n   # Auto-detect correct number of videos:"
         error_msg += f"\n   n_stimuli = ml.auto_detect_stimuli('{input_dir}')"
         error_msg += f"\n   batches = ml.create_batches(n_videos, batch_size)"
@@ -852,7 +852,7 @@ def run_multiarrangement_experiment(
         
         raise ValueError(error_msg)
     
-    print(f"✅ Found {len(media_files)} media files ({vid} videos, {img} images, {aud} audio)")
+    print(f"Found {len(media_files)} media files ({vid} videos, {img} images, {aud} audio)")
     
     # Shuffle media files
     random.shuffle(media_files)
@@ -918,7 +918,7 @@ def run_multiarrangement_experiment(
         frame_names = []
         
         # PHASE 1: Show videos for this batch (NO BUTTON)
-        print(f"📺 Showing videos for batch {batch_indexes}...")
+        print(f"Showing videos for batch {batch_indexes}...")
         show_set(batch_media, input_dir, screen, SCREEN_WIDTH, SCREEN_HEIGHT)
         
         # Clear screen completely after video preview
@@ -929,7 +929,7 @@ def run_multiarrangement_experiment(
         my_frames = get_first_frames(batch_media, input_dir, show_first_frames, frame_cache)
         
         # PHASE 2: Set up the arrangement interface (WITH BUTTON)
-        print(f"🎯 Now arrange the videos by similarity...")
+        print(f"Now arrange the videos by similarity...")
         screen.fill(BLACK)
         
         # Dynamic circle sizing for fullscreen

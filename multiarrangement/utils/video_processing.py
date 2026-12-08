@@ -367,7 +367,7 @@ class VideoProcessor:
                     print(f"Cannot play audio on {system}. Please play {audio_path} manually.")
             except Exception as e:
                 print(f"Error playing audio {audio_path}: {e}")
-                print(f"🔊 Audio file: {audio_path.name}")
+                print(f"Audio file: {audio_path.name}")
         
         # Run audio playback in a separate thread
         audio_thread = threading.Thread(target=play_audio)
