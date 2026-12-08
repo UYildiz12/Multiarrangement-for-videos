@@ -496,6 +496,10 @@ def _schedule_lock(key: tuple) -> threading.Lock:
         return _SCHEDULE_LOCKS.setdefault(key, threading.Lock())
 
 
+def _study_slot_lock(study_id: UUID | str) -> threading.Lock:
+    return _schedule_lock(("session-slot", str(study_id)))
+
+
 # Routes that start a session from an invite or chain token check whether the token was used and
 # then create the session in a worker thread. One asyncio lock per token keeps two quick requests
 # for the same token from both creating a session, while other tokens proceed in parallel.
@@ -607,89 +611,92 @@ def create_session(study_id: UUID, participant_id: str) -> SessionStartResponse:
             duration = stimulus.get("duration_seconds")
             durations[index] = float(duration) if duration is not None else 0.0
 
-    counterbalance_index = 0
-    if batches and study["paradigm"] == Paradigm.SETCOVER:
-        family_size = max(
-            1,
-            int(study["config"].get("counterbalance_family_size", 16)),
-        )
-        counterbalance_index = len(list_sessions_for_study(study_id)) % family_size
-        try:
-            from coverlib.ordering import prepare_schedule_for_participant
-
-            batches = prepare_schedule_for_participant(
-                n_stimuli,
-                batches,
-                participant_index=counterbalance_index,
-                counterbalance=bool(
-                    study["config"].get("counterbalance_schedules", True)
-                ),
-                counterbalance_family_size=family_size,
-                optimize_order=bool(
-                    study["config"].get("optimize_trial_order", True)
-                ),
-                durations=durations,
-                seed=42,
+    # The counterbalance slot is the number of sessions so far, so counting and inserting must not
+    # interleave with another start of the same study (starts run in worker threads).
+    with _study_slot_lock(study_id):
+        counterbalance_index = 0
+        if batches and study["paradigm"] == Paradigm.SETCOVER:
+            family_size = max(
+                1,
+                int(study["config"].get("counterbalance_family_size", 16)),
             )
-        except Exception:
-            # The cached certified block set remains valid even if optional
-            # presentation-level optimization is unavailable.
-            pass
+            counterbalance_index = len(list_sessions_for_study(study_id)) % family_size
+            try:
+                from coverlib.ordering import prepare_schedule_for_participant
 
-    long_clip_mask = None
-    long_clip_threshold_seconds = study["config"].get("long_clip_threshold_seconds")
-    if durations is not None and long_clip_threshold_seconds is not None:
-        try:
-            long_clip_mask = durations >= float(long_clip_threshold_seconds)
-        except Exception:
-            long_clip_mask = None
+                batches = prepare_schedule_for_participant(
+                    n_stimuli,
+                    batches,
+                    participant_index=counterbalance_index,
+                    counterbalance=bool(
+                        study["config"].get("counterbalance_schedules", True)
+                    ),
+                    counterbalance_family_size=family_size,
+                    optimize_order=bool(
+                        study["config"].get("optimize_trial_order", True)
+                    ),
+                    durations=durations,
+                    seed=42,
+                )
+            except Exception:
+                # The cached certified block set remains valid even if optional
+                # presentation-level optimization is unavailable.
+                pass
 
-    pairs = None
-    if study["paradigm"] == Paradigm.PAIRWISE and n_stimuli >= 2:
-        pairs = list(itertools.combinations(range(n_stimuli), 2))
-        if study["config"].get("randomize_pairs", True):
-            # Own generator: schedule builds reseed the global random module with 42, and they
-            # now run in worker threads, so the global state is neither random nor private here.
-            random.Random().shuffle(pairs)
+        long_clip_mask = None
+        long_clip_threshold_seconds = study["config"].get("long_clip_threshold_seconds")
+        if durations is not None and long_clip_threshold_seconds is not None:
+            try:
+                long_clip_mask = durations >= float(long_clip_threshold_seconds)
+            except Exception:
+                long_clip_mask = None
 
-    started_at_iso = utcnow_iso()
-    session = {
-        "id": session_id,
-        "study_id": study_id,
-        "participant_id": participant_id,
-        "status": SessionStatus.IN_PROGRESS,
-        "current_trial_index": 0,
-        "started_at": _parse_dt(started_at_iso),
-        "completed_at": None,
-        "batches": batches or [],
-        "pairs": pairs or [],
-        "D": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
-        "W_raw": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
-        "W_sched": np.zeros((n_stimuli, n_stimuli)) if study["paradigm"] == Paradigm.ADAPTIVE and n_stimuli > 0 else None,
-        "trial_arrangements": [],
-        "seen": seen,
-        "recent": recent,
-        "inclusion_counts": inclusion_counts,
-        "durations": durations,
-        "last_subset": None,
-        "last_anchor_pair": None,
-        "long_clip_mask": long_clip_mask,
-        "pairwise_ratings": {},
-        "counterbalance_index": counterbalance_index,
-    }
+        pairs = None
+        if study["paradigm"] == Paradigm.PAIRWISE and n_stimuli >= 2:
+            pairs = list(itertools.combinations(range(n_stimuli), 2))
+            if study["config"].get("randomize_pairs", True):
+                # Own generator: schedule builds reseed the global random module with 42, and they
+                # now run in worker threads, so the global state is neither random nor private here.
+                random.Random().shuffle(pairs)
 
-    payload = {
-        "id": str(session_id),
-        "study_id": str(study_id),
-        "participant_id": participant_id,
-        "status": SessionStatus.IN_PROGRESS.value,
-        "current_trial_index": 0,
-        "started_at": started_at_iso,
-        "completed_at": None,
-        "state_json": serialize_session_state(session),
-    }
-    with connect() as conn:
-        conn.execute(sessions_table.insert().values(**payload))
+        started_at_iso = utcnow_iso()
+        session = {
+            "id": session_id,
+            "study_id": study_id,
+            "participant_id": participant_id,
+            "status": SessionStatus.IN_PROGRESS,
+            "current_trial_index": 0,
+            "started_at": _parse_dt(started_at_iso),
+            "completed_at": None,
+            "batches": batches or [],
+            "pairs": pairs or [],
+            "D": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
+            "W_raw": np.zeros((n_stimuli, n_stimuli)) if n_stimuli > 0 else None,
+            "W_sched": np.zeros((n_stimuli, n_stimuli)) if study["paradigm"] == Paradigm.ADAPTIVE and n_stimuli > 0 else None,
+            "trial_arrangements": [],
+            "seen": seen,
+            "recent": recent,
+            "inclusion_counts": inclusion_counts,
+            "durations": durations,
+            "last_subset": None,
+            "last_anchor_pair": None,
+            "long_clip_mask": long_clip_mask,
+            "pairwise_ratings": {},
+            "counterbalance_index": counterbalance_index,
+        }
+
+        payload = {
+            "id": str(session_id),
+            "study_id": str(study_id),
+            "participant_id": participant_id,
+            "status": SessionStatus.IN_PROGRESS.value,
+            "current_trial_index": 0,
+            "started_at": started_at_iso,
+            "completed_at": None,
+            "state_json": serialize_session_state(session),
+        }
+        with connect() as conn:
+            conn.execute(sessions_table.insert().values(**payload))
 
     return _build_session_start_response(session, study, stimuli)
 

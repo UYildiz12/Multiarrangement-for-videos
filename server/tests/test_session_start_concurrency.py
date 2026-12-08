@@ -115,3 +115,36 @@ async def test_invite_starts_build_off_the_event_loop_and_share_one_session(monk
     assert answered_after < 0.8, f"/health answered {answered_after:.2f} s after the invite start began"
     assert a.status_code == 201 and b.status_code == 201, (a.text, b.text)
     assert a.json()["session_id"] == b.json()["session_id"]
+
+
+def test_concurrent_starts_get_distinct_counterbalance_slots(monkeypatch, client):
+    """Raised in review: parallel starts read the same session count and shared one slot."""
+    import threading
+
+    import coverlib.ordering as ordering
+
+    real_prepare = ordering.prepare_schedule_for_participant
+
+    def slow_prepare(*args, **kwargs):
+        time.sleep(0.05)
+        return real_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(ordering, "prepare_schedule_for_participant", slow_prepare)
+
+    study = client.post("/api/v1/studies", json={
+        "name": "Slots", "paradigm": "setcover", "language": "en", "config": {"batch_size": 4},
+    }).json()
+    stimuli = [{"ordinal": i, "filename": f"clip{i}", "media_type": "video",
+                "media_url": f"/videos/clip{i}.mp4"} for i in range(8)]
+    assert client.post(f"/api/v1/studies/{study['id']}/stimuli", json={"stimuli": stimuli}).status_code == 200
+
+    results = []
+    threads = [threading.Thread(target=lambda i=i: results.append(
+        sessions_router.create_session(study["id"], f"p{i}"))) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    slots = [sessions_router.get_session_record(r.session_id)["counterbalance_index"] for r in results]
+    assert sorted(slots) == list(range(8)), slots
