@@ -448,10 +448,13 @@ def _generate_optimal_batches(
         )
     else:
         try:
+            # Never fetch during a request. The schedule is built while a participant waits,
+            # and the La Jolla repository host (ljcr.dmgordon.org) no longer resolves, so a
+            # cache miss only added a DNS timeout before the same fallback search.
             blocks = ocp.get_seed_blocks(
                 v, k, cache_dir,
                 offline_first=True,
-                offline_only=False,   # allow live fetch if cache misses
+                offline_only=True,
             )
         except Exception as e:
             print(f"[optimal] Could not obtain seed blocks for v={v} k={k}: {e}")

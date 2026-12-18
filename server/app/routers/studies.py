@@ -147,6 +147,11 @@ def _upload_object_name(payload: SignedUploadRequest) -> str:
     return f"{section}/{payload.index:03d}_{label}_{secrets.token_hex(8)}.{ext}"
 
 
+# Stored set-cover schedules cover up to 100 stimuli. Larger sets would be built when the first
+# participant starts, which takes over a minute at 101 stimuli and more than 15 minutes at 300.
+SETCOVER_MAX_STIMULI = 100
+
+
 @router.get("", response_model=List[StudyResponse])
 async def list_studies(owner_id: Optional[UUID] = Depends(get_optional_owner)):
     if owner_id is None:
@@ -293,11 +298,18 @@ async def register_stimuli(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your study")
 
     existing = list_stimuli_for_study(study_id)
+    total = len(existing) + len(payload.stimuli)
     limit = max_stimuli_per_study()
-    if limit and len(existing) + len(payload.stimuli) > limit:
+    if limit and total > limit:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Stimulus limit reached: a study can have at most {limit} stimuli.",
+        )
+    if study["paradigm"] == Paradigm.SETCOVER and total > SETCOVER_MAX_STIMULI:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"Set-cover studies can have at most {SETCOVER_MAX_STIMULI} stimuli. "
+                    "Use Adaptive (Lift-the-Weakest) for larger sets."),
         )
 
     # Study deletion removes these paths with the service-role key, so they must

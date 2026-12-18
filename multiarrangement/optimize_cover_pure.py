@@ -165,7 +165,7 @@ def get_seed_blocks(v: int, k: int, cache_dir: Path, offline_first: bool, offlin
             return blocks
         if offline_only:
             raise RuntimeError(f"Cache miss and offline-only enabled. Expected file: {p}")
-    print(f"Cache miss for (v={v},k={k}). Fetching from LJCR…")
+    print(f"Cache miss for (v={v},k={k}). Fetching from LJCR...")
     blocks = fetch_ljcr_cover(v, k)
     # Save to cache as 0-based
     save_blocks_file(p, blocks, indexing="zero")
@@ -737,7 +737,7 @@ def main():
     # If under-covered (rare for LJCR), repair then prune
     counts, _ = coverage_from_blocks(v, blocks)
     if min(counts) < 1:
-        print("Seed under-covers; repairing…")
+        print("Seed under-covers; repairing...")
         blocks = repair_to_coverage(v,k,blocks, rng=rng)
         print(f"Repaired to {len(blocks)} blocks with full coverage.")
 
@@ -795,7 +795,7 @@ def main():
 
     def maybe_timeout():
         if deadline is not None and time.time() >= deadline:
-            print("Time limit reached; saving current cover…")
+            print("Time limit reached; saving current cover...")
             save_blocks_file(
                 outpath,
                 best_output_blocks(),

@@ -24,10 +24,10 @@ export default function MediaModal({
     useEffect(() => {
         if (!isOpen) return;
         if (mediaType === "video" && videoRef.current) {
-            videoRef.current.play();
+            startPlayback(videoRef.current);
         }
         if (mediaType === "audio" && audioRef.current) {
-            audioRef.current.play();
+            startPlayback(audioRef.current);
         }
     }, [isOpen, mediaType]);
 
@@ -177,4 +177,15 @@ export default function MediaModal({
             </div>
         </div>
     );
+}
+
+/** Start playback. Closing the player before it starts rejects play() with an AbortError. */
+function startPlayback(media: HTMLMediaElement) {
+    const started = media.play();
+    if (started && typeof started.catch === "function") {
+        started.catch((err: unknown) => {
+            if (err instanceof DOMException && err.name === "AbortError") return;
+            console.warn("Playback did not start", err);
+        });
+    }
 }

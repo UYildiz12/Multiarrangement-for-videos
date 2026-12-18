@@ -3,6 +3,7 @@
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { apiFetch } from "../lib/api";
+import { describeInviteError } from "../lib/participantErrors";
 
 interface StimulusResponse {
     id: string;
@@ -216,8 +217,9 @@ function ParticipateContent() {
                 }
             } catch (err) {
                 if (cancelled) return;
-                const msg = err instanceof Error ? err.message : "Failed to start session";
-                setError(msg);
+                const browserTurkish = typeof navigator !== "undefined"
+                    && navigator.language.toLowerCase().startsWith("tr");
+                setError(describeInviteError(err, browserTurkish ? "tr" : "en"));
                 setStatus("error");
             }
         };

@@ -85,7 +85,7 @@ All limits are environment variables read on each request, so they can be change
 | `RATE_LIMIT_DEFAULT_PER_MINUTE` | `600` | every other request, per client IP (participants submit many trials) |
 | `MAX_REQUEST_BYTES` | `5242880` (5 MB) | request body size; larger bodies get HTTP 413 |
 | `MAX_STUDIES_PER_OWNER` | `100` | studies per experimenter key (HTTP 409) |
-| `MAX_STIMULI_PER_STUDY` | `300` | stimuli per study, and media uploads issued per study (HTTP 409); also caps `n_stimuli` of the public demo |
+| `MAX_STIMULI_PER_STUDY` | `300` | stimuli per study, and media uploads issued per study (HTTP 409); also caps `n_stimuli` of the public demo. Set-cover studies and demos are further limited to 100 stimuli, the range of the stored schedules |
 | `MAX_UPLOAD_BYTES` | `20971520` (20 MB) | declared size of one uploaded file (HTTP 413) |
 | `MAX_STORAGE_BYTES_PER_OWNER` | `157286400` (150 MB) | total size of the uploads issued to one experimenter key (HTTP 409) |
 | `MAX_STORAGE_BYTES_TOTAL` | `838860800` (800 MB) | total size of the uploads issued to all keys together (HTTP 507), below the 1 GB of Supabase's free plan; raise it with R2 (below) |

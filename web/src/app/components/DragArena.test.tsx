@@ -208,4 +208,21 @@ describe("DragArena", () => {
 
     vi.restoreAllMocks();
   });
+
+  it("keeps a zoomed-out view on the next trial and resets a zoomed-in one", () => {
+    const first = makeStimuli(6);
+    const second = makeStimuli(6).map((s) => ({ ...s, id: `${s.id}-b` }));
+    const { rerender } = render(<DragArena stimuli={first} size={400} trialIndex={0} onSubmit={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(screen.getByText("83%")).toBeInTheDocument();
+    rerender(<DragArena stimuli={second} size={400} trialIndex={1} onSubmit={() => {}} />);
+    expect(screen.getByText("83%")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("120%")).toBeInTheDocument();
+    rerender(<DragArena stimuli={first} size={400} trialIndex={2} onSubmit={() => {}} />);
+    expect(screen.getByText("100%")).toBeInTheDocument();
+  });
 });

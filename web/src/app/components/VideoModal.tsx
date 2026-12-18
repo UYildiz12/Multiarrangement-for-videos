@@ -19,7 +19,7 @@ export default function VideoModal({
 
     useEffect(() => {
         if (isOpen && videoRef.current) {
-            videoRef.current.play();
+            startPlayback(videoRef.current);
         }
     }, [isOpen]);
 
@@ -101,4 +101,15 @@ export default function VideoModal({
             </div>
         </div>
     );
+}
+
+/** Start playback. Closing the player before it starts rejects play() with an AbortError. */
+function startPlayback(media: HTMLMediaElement) {
+    const started = media.play();
+    if (started && typeof started.catch === "function") {
+        started.catch((err: unknown) => {
+            if (err instanceof DOMException && err.name === "AbortError") return;
+            console.warn("Playback did not start", err);
+        });
+    }
 }
